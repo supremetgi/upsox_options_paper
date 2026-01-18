@@ -4,7 +4,6 @@ from dotenv import load_dotenv
 import os
 import requests
 from datetime import datetime
-from streamlit_autorefresh import st_autorefresh
 
 # =====================================================
 # A. ENV + API CONFIG
@@ -161,13 +160,24 @@ companies = sorted(df["name"].unique())
 st.sidebar.title("🎯 Navigation")
 page = st.sidebar.radio("Go to", ["📊 Trading Terminal", "💼 Portfolio"])
 
-st_autorefresh(interval=7000, key="refresh")
+# Manual refresh button in sidebar
+st.sidebar.divider()
+if st.sidebar.button("🔄 Refresh Data", key="manual_refresh", width="stretch"):
+    st.cache_data.clear()  # Clear cache to force fresh data
+    st.rerun()
 
 # =====================================================
 # PAGE 1: TRADING TERMINAL
 # =====================================================
 if page == "📊 Trading Terminal":
-    st.title("🚀 Pro Options Terminal")
+    col1, col2 = st.columns([4, 1])
+    with col1:
+        st.title("🚀 Pro Options Terminal")
+    with col2:
+        st.markdown("&nbsp;")
+        if st.button("🔄 Refresh", key="refresh_terminal", width="stretch"):
+            st.cache_data.clear()
+            st.rerun()
     
     selected_company = st.selectbox("Select Asset", companies)
     company_df = df[df["name"] == selected_company]
@@ -224,7 +234,7 @@ if page == "📊 Trading Terminal":
                 if ce_data:
                     c1, c2 = st.columns([1, 1])
                     c1.markdown(f"<span class='price-text'>₹{ce_data['last_price']:.2f}</span>", unsafe_allow_html=True)
-                    if c2.button("BUY", key=f"ce_{strike}", use_container_width=True):
+                    if c2.button("BUY", key=f"ce_{strike}", width="stretch"):
                         price = ce_data['last_price']
                         total_cost = price * lot_size
                         
@@ -248,7 +258,7 @@ if page == "📊 Trading Terminal":
             with col3:
                 if pe_data:
                     c1, c2 = st.columns([1, 1])
-                    if c1.button("BUY", key=f"pe_{strike}", use_container_width=True):
+                    if c1.button("BUY", key=f"pe_{strike}", width="stretch"):
                         price = pe_data['last_price']
                         total_cost = price * lot_size
                         
@@ -272,13 +282,20 @@ if page == "📊 Trading Terminal":
     st.divider()
     st.subheader("📜 Recent Trade History")
     if os.path.exists(LOG_FILE):
-        st.dataframe(pd.read_csv(LOG_FILE).tail(10), use_container_width=True)
+        st.dataframe(pd.read_csv(LOG_FILE).tail(10), width="stretch")
 
 # =====================================================
 # PAGE 2: PORTFOLIO (LIKE ZERODHA/ROBINHOOD)
 # =====================================================
 elif page == "💼 Portfolio":
-    st.title("💼 My Portfolio")
+    col1, col2 = st.columns([4, 1])
+    with col1:
+        st.title("💼 My Portfolio")
+    with col2:
+        st.markdown("&nbsp;")
+        if st.button("🔄 Refresh", key="refresh_portfolio", width="stretch"):
+            st.cache_data.clear()
+            st.rerun()
     
     portfolio_df = load_portfolio()
     
@@ -291,21 +308,25 @@ elif page == "💼 Portfolio":
     current_value = 0
     positions_data = []
     
+    # OPTIMIZED: Fetch all portfolio prices in ONE batch call instead of 20 separate calls
+    all_instrument_keys = portfolio_df["instrument_key"].tolist()
+    all_prices_data = get_options_batch(all_instrument_keys)  # 1 API call for all positions!
+    
     # Process each position
     for idx, position in portfolio_df.iterrows():
         buy_price = float(position["buy_price"])
         quantity = int(position["quantity"])
         invested = buy_price * quantity
         
-        # Try to get current price
-        current_price = get_single_option_price(position["instrument_key"])
-        
-        if current_price is None:
+        # Get current price from batch data
+        price_data = all_prices_data.get(position["instrument_key"])
+        if price_data and "last_price" in price_data:
+            current_price = price_data["last_price"]
+            has_live_data = True
+        else:
             # Fallback: use buy price if no live data
             current_price = buy_price
             has_live_data = False
-        else:
-            has_live_data = True
         
         current_val = current_price * quantity
         pnl = current_val - invested
@@ -400,7 +421,7 @@ elif page == "💼 Portfolio":
             
             with c6:
                 st.markdown("&nbsp;")
-                if st.button("🔴 SELL", key=f"sell_{pos['idx']}", use_container_width=True):
+                if st.button("🔴 SELL", key=f"sell_{pos['idx']}", width="stretch"):
                     # Log the sell
                     save_trade_to_csv({
                         "time": datetime.now(),
